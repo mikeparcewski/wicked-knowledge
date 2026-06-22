@@ -381,6 +381,169 @@ mod tests {
     }
 
     #[test]
+    fn write_node_persists_and_is_recallable_over_jsonrpc() {
+        // T-B-KMCP (write half): write ONE node through the real JSON-RPC dispatch, then prove it
+        // (a) PERSISTED — coverage's node count goes 0 → 1 — and (b) is RECALLABLE — recall surfaces
+        // its distinctive content. NOT a test that re-states the tool exists.
+        let mut e = engine();
+        // before: an empty knowledge base reports zero nodes.
+        let cov0 = handle_request(
+            &mut e,
+            1,
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "name":"knowledge.coverage","arguments":{}}}),
+        )
+        .unwrap();
+        assert!(
+            cov0["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("0 knowledge node(s)"),
+            "fresh engine must report 0 nodes"
+        );
+        // write a single concept node with a distinctive token.
+        let w = handle_request(
+            &mut e,
+            2,
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                "name":"knowledge.write","arguments":{
+                    "content":"The reconciliation ledger is rebuilt nightly from the append-only journal.",
+                    "class":"concept","scope":"project:ledger","source":"docs/ledger.md"}}}),
+        )
+        .unwrap();
+        let wrote = w["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(wrote.starts_with("wrote "), "write should report the new id, got: {wrote}");
+        assert!(
+            w["result"].get("isError").is_none(),
+            "a valid write must NOT be a tool error"
+        );
+        // (a) persisted: coverage now reports exactly one node.
+        let cov1 = handle_request(
+            &mut e,
+            3,
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                "name":"knowledge.coverage","arguments":{}}}),
+        )
+        .unwrap();
+        assert!(
+            cov1["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("1 knowledge node(s)"),
+            "after one write, coverage must report 1 node, got: {}",
+            cov1["result"]["content"][0]["text"]
+        );
+        // (b) recallable: recall surfaces the just-written content by its distinctive token.
+        let rec = handle_request(
+            &mut e,
+            4,
+            &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+                "name":"knowledge.recall","arguments":{"query":"how is the reconciliation ledger rebuilt"}}}),
+        )
+        .unwrap();
+        assert!(
+            rec["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("reconciliation ledger"),
+            "recall must surface the written node, got: {}",
+            rec["result"]["content"][0]["text"]
+        );
+    }
+
+    #[test]
+    fn coverage_reports_node_count_and_recall_misses_over_jsonrpc() {
+        // T-B-COVERAGE: coverage is the gap-hunting metric — it must report the RIGHT counts.
+        // Assert all three facets it exposes: a recall MISS against the empty base is tallied, the
+        // total node count after a known fixture (1 doc + 2 chunks) is exact, and the per-class
+        // count is exact. (The miss is driven against the empty base because that is the one
+        // recall outcome that is empty DETERMINISTICALLY — the vector ANN always returns its k
+        // nearest once any embedding exists, so an "off-topic" query on a populated base is not a
+        // reliable miss; an empty base has nothing to return.)
+        let mut e = engine();
+        // 1) baseline: empty base, no misses.
+        let cov0 = handle_request(
+            &mut e,
+            1,
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "name":"knowledge.coverage","arguments":{}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            cov0["result"]["content"][0]["text"].as_str().unwrap(),
+            "0 knowledge node(s); 0 recall miss(es) logged",
+            "fresh base: zero nodes, zero misses"
+        );
+        // 2) a recall against the empty base is an honest miss → tallied by coverage.
+        let miss = handle_request(
+            &mut e,
+            2,
+            &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+                "name":"knowledge.recall","arguments":{"query":"how does the cache evict entries"}}}),
+        )
+        .unwrap();
+        assert!(
+            miss["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("no relevant knowledge"),
+            "recall on an empty base must be the honest-empty marker"
+        );
+        let cov_miss = handle_request(
+            &mut e,
+            3,
+            &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
+                "name":"knowledge.coverage","arguments":{}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            cov_miss["result"]["content"][0]["text"].as_str().unwrap(),
+            "0 knowledge node(s); 1 recall miss(es) logged",
+            "coverage must surface the one logged recall miss (the gap-hunting input)"
+        );
+        // 3) ingest a known fixture: 1 doc + 2 chunks = 3 nodes; the miss tally is unchanged.
+        handle_request(
+            &mut e,
+            4,
+            &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+                "name":"knowledge.ingest","arguments":{
+                    "title":"Caching design",
+                    "chunks":["The cache uses an LRU eviction policy.","Stale entries expire after sixty seconds."],
+                    "scope":"project:cache","source":"docs/cache.md"
+                }}}),
+        )
+        .unwrap();
+        let cov = handle_request(
+            &mut e,
+            5,
+            &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{
+                "name":"knowledge.coverage","arguments":{}}}),
+        )
+        .unwrap();
+        assert_eq!(
+            cov["result"]["content"][0]["text"].as_str().unwrap(),
+            "3 knowledge node(s); 1 recall miss(es) logged",
+            "coverage must count 1 doc + 2 chunks, miss tally still 1"
+        );
+        // 4) per-class: exactly one doc node (the fixture's single doc).
+        let cov_doc = handle_request(
+            &mut e,
+            6,
+            &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{
+                "name":"knowledge.coverage","arguments":{"class":"doc"}}}),
+        )
+        .unwrap();
+        assert!(
+            cov_doc["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .starts_with("1 knowledge node(s)"),
+            "per-class coverage must report exactly 1 doc node, got: {}",
+            cov_doc["result"]["content"][0]["text"]
+        );
+    }
+
+    #[test]
     fn relate_dangling_target_is_tool_error_not_silent_ok() {
         // T-B-RELATE (B-2/B6, the same-store half): relate to a node-less target returns isError:true,
         // never a silent Ok that persists a dangling-but-traversable edge.
