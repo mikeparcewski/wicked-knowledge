@@ -1,13 +1,13 @@
 [package]
 name = "wicked-knowledge-mcp"
-version.workspace = true
-edition.workspace = true
-license.workspace = true
-rust-version.workspace = true
-repository.workspace = true
+version = "0.12.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.85"
+repository = "https://github.com/mikeparcewski/wicked-knowledge"
 description = "The 3rd engine: a knowledge MCP stdio server over JSON-RPC 2.0 (mirrors wicked-memory-mcp). Owns its OWN store + FTS + single writer (DEC-1) so it can never co-mingle with code/memory. Knowledge nodes ride estate Other(\"k*\") kinds; recall REUSES the wicked-memory-core pipeline (no second recall_impl)."
-keywords.workspace = true
-categories.workspace = true
+keywords = ["agent", "knowledge", "rag", "llm", "mcp"]
+categories = ["data-structures", "database"]
 
 [lib]
 name = "wicked_knowledge_mcp"
@@ -18,14 +18,17 @@ name = "wicked-knowledge-mcp"
 path = "src/main.rs"
 
 [dependencies]
-serde.workspace = true
-serde_json.workspace = true
-uuid.workspace = true
-wicked-estate-core.workspace = true
-wicked-estate-store.workspace = true
-wicked-estate-retrieve.workspace = true
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v7"] }
+# estate spine — path+version: builds locally against the sibling estate checkout (0.12.0),
+# publishes by the version requirement from crates.io. Publish wicked-estate FIRST.
+wicked-estate-core = { path = "../wicked-estate/crates/wicked-estate-core", version = "0.12.0" }
+wicked-estate-store = { path = "../wicked-estate/crates/wicked-estate-store", version = "0.12.0" }
+wicked-estate-retrieve = { path = "../wicked-estate/crates/wicked-estate-retrieve", version = "0.12.0" }
 # Recall REUSES the -core pipeline (rrf_fuse / budget_pack / Candidate) — no second recall_impl (R3).
-wicked-memory-core.workspace = true
+# Path+version against the sibling wicked-memory checkout; publish wicked-memory FIRST.
+wicked-memory-core = { path = "../wicked-memory/crates/wicked-memory-core", version = "0.12.0" }
 
 [features]
 default = []
