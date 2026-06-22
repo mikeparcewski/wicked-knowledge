@@ -412,7 +412,10 @@ mod tests {
         )
         .unwrap();
         let wrote = w["result"]["content"][0]["text"].as_str().unwrap();
-        assert!(wrote.starts_with("wrote "), "write should report the new id, got: {wrote}");
+        assert!(
+            wrote.starts_with("wrote "),
+            "write should report the new id, got: {wrote}"
+        );
         assert!(
             w["result"].get("isError").is_none(),
             "a valid write must NOT be a tool error"
