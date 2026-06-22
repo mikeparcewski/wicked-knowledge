@@ -5,7 +5,7 @@
 
 use std::io::{BufRead, Write};
 use std::time::{SystemTime, UNIX_EPOCH};
-use wicked_knowledge_mcp::{KnowledgeEngine, handle_request};
+use wicked_knowledge_mcp::{KnowledgeEngine, XedgeStore, handle_request};
 
 fn now() -> i64 {
     SystemTime::now()
@@ -20,6 +20,16 @@ fn main() {
         Ok(e) => e,
         Err(e) => {
             eprintln!("wicked-knowledge-mcp: failed to open store {db}: {e}");
+            std::process::exit(1);
+        }
+    };
+    // Cross-store `about` edges (knowledge <-> code symbols) live in their OWN single-writer store,
+    // so relate_code / recall_about_code can bridge to the code graph without co-mingling stores.
+    let xedge_db = std::env::var("WICKED_XEDGE_DB").unwrap_or_else(|_| "xedge.db".to_string());
+    let xedge = match XedgeStore::open(&xedge_db) {
+        Ok(x) => x,
+        Err(e) => {
+            eprintln!("wicked-knowledge-mcp: failed to open xedge store {xedge_db}: {e}");
             std::process::exit(1);
         }
     };
@@ -45,7 +55,7 @@ fn main() {
                 continue;
             }
         };
-        if let Some(resp) = handle_request(&mut engine, now(), &req) {
+        if let Some(resp) = handle_request(&mut engine, &xedge, now(), &req) {
             if writeln!(out, "{resp}").is_err() {
                 break;
             }

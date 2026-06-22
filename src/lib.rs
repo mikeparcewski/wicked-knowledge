@@ -1,7 +1,8 @@
 //! `wicked-knowledge-mcp` — the 3rd engine's MCP stdio server over JSON-RPC 2.0, mirroring
-//! `wicked-memory-mcp` (G8). Exposes the knowledge engine's **5 tools** to agents:
+//! `wicked-memory-mcp` (G8). Exposes the knowledge engine's **7 tools** to agents:
 //! `knowledge.ingest`, `knowledge.write`, `knowledge.relate`, `knowledge.recall`,
-//! `knowledge.coverage`.
+//! `knowledge.coverage`, and the cross-store differentiator `knowledge.relate_code` /
+//! `knowledge.recall_about_code` (link knowledge to code symbols, then recall it FROM a code seed).
 //!
 //! `lib.rs` holds the **pure dispatcher** [`handle_request`] (unit-tested with canned JSON-RPC, no
 //! live client needed); `main.rs` is the stdin→dispatch→stdout loop. `now` is passed in so the
@@ -13,6 +14,7 @@ use serde_json::{Value, json};
 
 pub mod engine;
 pub use engine::{KClass, KNode, KnowledgeEngine};
+pub use wicked_overlay::{XEdge, XedgeStore};
 
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 
@@ -22,7 +24,10 @@ wicked-knowledge: a curated, citable knowledge base with TYPED relations — the
 code (wicked-estate) and memory (wicked-memory). Ingest documents with `knowledge.ingest`, add a \
 single node with `knowledge.write`, type a relation between two nodes with `knowledge.relate` (always \
 a typed Other(\"<rel>\") edge, never an opaque see-also slug), retrieve a grounded slice with \
-`knowledge.recall`, and check coverage/gaps with `knowledge.coverage`. The relation-typing pass \
+`knowledge.recall`, and check coverage/gaps with `knowledge.coverage`. THE DIFFERENTIATOR: link a \
+knowledge node to the code symbols it concerns with `knowledge.relate_code`, then \
+`knowledge.recall_about_code` surfaces that knowledge FROM a code seed — zero lexical overlap, which \
+keyword search cannot bridge. The relation-typing pass \
 (the ontology-expedition skill) is the bar OVER a flat brain. See resources/list for the bundled \
 skills (skill://…/SKILL.md).";
 
@@ -129,13 +134,33 @@ pub fn tool_defs() -> Value {
             "inputSchema": { "type": "object", "properties": {
                 "class": {"type": "string", "enum": ["doc","section","chunk","concept"]}
             }}
+        },
+        {
+            "name": "knowledge.relate_code",
+            "description": "Cross-store link: mark a knowledge node as `about` one or more code symbols (estate symbol ids), so recall can surface it FROM those code seeds even with zero lexical overlap.",
+            "inputSchema": { "type": "object", "required": ["knowledge_id", "code_ids"], "properties": {
+                "knowledge_id": {"type": "string", "description": "the knowledge node id returned by knowledge.write / knowledge.ingest"},
+                "code_ids": {"type": "array", "items": {"type": "string"}, "description": "estate code symbol ids this knowledge is about"}
+            }}
+        },
+        {
+            "name": "knowledge.recall_about_code",
+            "description": "The cross-store differentiator: recall the knowledge linked (`about`) to one or more code symbols — surfaces grounding docs FROM a code seed across the SEPARATE knowledge store, no keyword overlap needed.",
+            "inputSchema": { "type": "object", "required": ["code_ids"], "properties": {
+                "code_ids": {"type": "array", "items": {"type": "string"}, "description": "estate code symbol ids to recall knowledge about"}
+            }}
         }
     ])
 }
 
 /// Pure JSON-RPC dispatcher. Returns `None` for notifications (no `id`, or a `notifications/*`
 /// method) per JSON-RPC 2.0 §4.1.
-pub fn handle_request(engine: &mut KnowledgeEngine, now: i64, req: &Value) -> Option<Value> {
+pub fn handle_request(
+    engine: &mut KnowledgeEngine,
+    xedge: &XedgeStore,
+    now: i64,
+    req: &Value,
+) -> Option<Value> {
     let method = req.get("method").and_then(|m| m.as_str()).unwrap_or("");
     let id = match req.get("id").cloned() {
         Some(id) if !method.starts_with("notifications/") => id,
@@ -152,7 +177,7 @@ pub fn handle_request(engine: &mut KnowledgeEngine, now: i64, req: &Value) -> Op
             }),
         )),
         "tools/list" => Some(ok(&id, json!({ "tools": tool_defs() }))),
-        "tools/call" => Some(handle_call(engine, now, &id, req)),
+        "tools/call" => Some(handle_call(engine, xedge, now, &id, req)),
         "resources/list" => Some(ok(
             &id,
             json!({ "resources": SKILLS.iter().map(|(n, d, _)| json!({
@@ -183,7 +208,13 @@ pub fn handle_request(engine: &mut KnowledgeEngine, now: i64, req: &Value) -> Op
     }
 }
 
-fn handle_call(engine: &mut KnowledgeEngine, now: i64, id: &Value, req: &Value) -> Value {
+fn handle_call(
+    engine: &mut KnowledgeEngine,
+    xedge: &XedgeStore,
+    now: i64,
+    id: &Value,
+    req: &Value,
+) -> Value {
     let params = req.get("params").cloned().unwrap_or(Value::Null);
     let name = params.get("name").and_then(|n| n.as_str()).unwrap_or("");
     let a = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -294,6 +325,71 @@ fn handle_call(engine: &mut KnowledgeEngine, now: i64, id: &Value, req: &Value) 
                 })
                 .map_err(|e| e.to_string())
         }
+        "knowledge.relate_code" => {
+            let Some(kid) = s("knowledge_id") else {
+                return err(id, -32602, "knowledge_id required");
+            };
+            let codes = arr("code_ids");
+            if codes.is_empty() {
+                return err(id, -32602, "code_ids required (non-empty)");
+            }
+            // The knowledge node must be live, else we'd write a dangling about-edge (R1: tool error).
+            match engine.node(&wicked_estate_core::SymbolId(kid.clone())) {
+                Ok(Some(_)) => {}
+                Ok(None) => return ok(id, tool_error(format!("no live knowledge node {kid}"))),
+                Err(e) => return err(id, -32603, &format!("node lookup failed: {e}")),
+            }
+            for code in &codes {
+                if let Err(e) = xedge.put_edge(&XEdge::about(kid.clone(), code.clone(), 0)) {
+                    return err(id, -32603, &format!("xedge write failed: {e}"));
+                }
+            }
+            Ok(content(format!(
+                "linked knowledge {kid} --about--> {} code symbol(s)",
+                codes.len()
+            )))
+        }
+        "knowledge.recall_about_code" => {
+            let codes = arr("code_ids");
+            if codes.is_empty() {
+                return err(id, -32602, "code_ids required (non-empty)");
+            }
+            let reader = xedge.reader();
+            let mut seen = std::collections::BTreeSet::new();
+            let mut lines: Vec<String> = Vec::new();
+            for code in &codes {
+                let edges = match reader.in_edges("estate", code.as_str(), &["about"]) {
+                    Ok(e) => e,
+                    Err(e) => return err(id, -32603, &format!("xedge read failed: {e}")),
+                };
+                for xe in edges {
+                    let kid = xe.source.stable_id;
+                    if !seen.insert(kid.clone()) {
+                        continue;
+                    }
+                    match engine.node(&wicked_estate_core::SymbolId(kid)) {
+                        Ok(Some(node)) => {
+                            if let Some(kn) = KNode::from_node(&node) {
+                                if kn.source.is_empty() {
+                                    lines.push(kn.content);
+                                } else {
+                                    lines.push(format!("{} [{}]", kn.content, kn.source));
+                                }
+                            }
+                        }
+                        Ok(None) => {} // knowledge erased since the link was written — skip
+                        Err(e) => return err(id, -32603, &format!("node lookup failed: {e}")),
+                    }
+                }
+            }
+            if lines.is_empty() {
+                Ok(content(
+                    "(no knowledge linked to those code symbols)".into(),
+                ))
+            } else {
+                Ok(content(lines.join("\n")))
+            }
+        }
         other => return err(id, -32601, &format!("unknown tool: {other}")),
     };
 
@@ -311,11 +407,85 @@ mod tests {
         KnowledgeEngine::in_memory().unwrap()
     }
 
+    // The cross-store differentiator, agent-facing: write a knowledge doc, link it to a code symbol
+    // via knowledge.relate_code, then knowledge.recall_about_code from that code seed surfaces the doc
+    // — with ZERO lexical overlap between the code id and the doc text (keyword/FTS cannot bridge it).
     #[test]
-    fn initialize_and_tools_list_has_five_tools() {
+    fn recall_about_code_surfaces_knowledge_from_a_code_seed() {
         let mut e = engine();
+        let xedge = XedgeStore::in_memory().unwrap();
+        let call = |e: &mut KnowledgeEngine, xedge: &XedgeStore, name: &str, args: Value| {
+            handle_request(
+                e,
+                xedge,
+                1,
+                &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}}),
+            )
+            .unwrap()
+        };
+        let text = |v: &Value| {
+            v["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_string()
+        };
+
+        // Write a knowledge doc; capture its id from "wrote <id>".
+        let w = call(
+            &mut e,
+            &xedge,
+            "knowledge.write",
+            json!({"content":"always pass an idempotency token so a retried submission never double-charges"}),
+        );
+        let kid = text(&w).strip_prefix("wrote ").unwrap().to_string();
+
+        // A code symbol id with ZERO lexical overlap with the doc.
+        let code_id = "rust::checkout_service::submit";
+
+        // cross-OFF baseline: nothing linked yet.
+        let before = call(
+            &mut e,
+            &xedge,
+            "knowledge.recall_about_code",
+            json!({"code_ids":[code_id]}),
+        );
+        assert!(
+            text(&before).contains("no knowledge linked"),
+            "baseline must be empty: {before}"
+        );
+
+        // Link the doc to the code symbol.
+        let rel = call(
+            &mut e,
+            &xedge,
+            "knowledge.relate_code",
+            json!({"knowledge_id":kid,"code_ids":[code_id]}),
+        );
+        assert!(
+            text(&rel).contains("--about-->"),
+            "relate_code should confirm the link: {rel}"
+        );
+
+        // cross-ON: recall FROM the code seed surfaces the doc (the differentiator).
+        let after = call(
+            &mut e,
+            &xedge,
+            "knowledge.recall_about_code",
+            json!({"code_ids":[code_id]}),
+        );
+        assert!(
+            text(&after).contains("idempotency token"),
+            "cross-store recall must surface the doc from the code seed: {after}"
+        );
+    }
+
+    #[test]
+    fn initialize_and_tools_list_has_seven_tools() {
+        let mut e = engine();
+        let xedge = XedgeStore::in_memory().unwrap();
         let init = handle_request(
             &mut e,
+            &xedge,
             1,
             &json!({"jsonrpc":"2.0","id":1,"method":"initialize"}),
         )
@@ -323,18 +493,21 @@ mod tests {
         assert_eq!(init["result"]["serverInfo"]["name"], "wicked-knowledge");
         let list = handle_request(
             &mut e,
+            &xedge,
             1,
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/list"}),
         )
         .unwrap();
         let tools = list["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 5);
+        assert_eq!(tools.len(), 7);
         for t in [
             "knowledge.ingest",
             "knowledge.write",
             "knowledge.relate",
             "knowledge.recall",
             "knowledge.coverage",
+            "knowledge.relate_code",
+            "knowledge.recall_about_code",
         ] {
             assert!(tools.iter().any(|x| x["name"] == t), "missing tool {t}");
         }
@@ -345,8 +518,9 @@ mod tests {
         // T-B-KMCP behavioral gate (M2's new-crate rule): canned JSON-RPC in → ids out → recall
         // returns the chunk. NOT a test that re-states the tool count.
         let mut e = engine();
+        let xedge = XedgeStore::in_memory().unwrap();
         let ing = handle_request(
-            &mut e,
+            &mut e, &xedge,
             1,
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
                 "name":"knowledge.ingest","arguments":{
@@ -365,6 +539,7 @@ mod tests {
         );
         let rec = handle_request(
             &mut e,
+            &xedge,
             2,
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
                 "name":"knowledge.recall","arguments":{"query":"how are sessions signed"}}}),
@@ -386,9 +561,11 @@ mod tests {
         // (a) PERSISTED — coverage's node count goes 0 → 1 — and (b) is RECALLABLE — recall surfaces
         // its distinctive content. NOT a test that re-states the tool exists.
         let mut e = engine();
+        let xedge = XedgeStore::in_memory().unwrap();
         // before: an empty knowledge base reports zero nodes.
         let cov0 = handle_request(
             &mut e,
+            &xedge,
             1,
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
                 "name":"knowledge.coverage","arguments":{}}}),
@@ -403,7 +580,7 @@ mod tests {
         );
         // write a single concept node with a distinctive token.
         let w = handle_request(
-            &mut e,
+            &mut e, &xedge,
             2,
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
                 "name":"knowledge.write","arguments":{
@@ -423,6 +600,7 @@ mod tests {
         // (a) persisted: coverage now reports exactly one node.
         let cov1 = handle_request(
             &mut e,
+            &xedge,
             3,
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
                 "name":"knowledge.coverage","arguments":{}}}),
@@ -438,7 +616,7 @@ mod tests {
         );
         // (b) recallable: recall surfaces the just-written content by its distinctive token.
         let rec = handle_request(
-            &mut e,
+            &mut e, &xedge,
             4,
             &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
                 "name":"knowledge.recall","arguments":{"query":"how is the reconciliation ledger rebuilt"}}}),
@@ -464,9 +642,11 @@ mod tests {
         // nearest once any embedding exists, so an "off-topic" query on a populated base is not a
         // reliable miss; an empty base has nothing to return.)
         let mut e = engine();
+        let xedge = XedgeStore::in_memory().unwrap();
         // 1) baseline: empty base, no misses.
         let cov0 = handle_request(
             &mut e,
+            &xedge,
             1,
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
                 "name":"knowledge.coverage","arguments":{}}}),
@@ -479,7 +659,7 @@ mod tests {
         );
         // 2) a recall against the empty base is an honest miss → tallied by coverage.
         let miss = handle_request(
-            &mut e,
+            &mut e, &xedge,
             2,
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
                 "name":"knowledge.recall","arguments":{"query":"how does the cache evict entries"}}}),
@@ -494,6 +674,7 @@ mod tests {
         );
         let cov_miss = handle_request(
             &mut e,
+            &xedge,
             3,
             &json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{
                 "name":"knowledge.coverage","arguments":{}}}),
@@ -506,7 +687,7 @@ mod tests {
         );
         // 3) ingest a known fixture: 1 doc + 2 chunks = 3 nodes; the miss tally is unchanged.
         handle_request(
-            &mut e,
+            &mut e, &xedge,
             4,
             &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
                 "name":"knowledge.ingest","arguments":{
@@ -518,6 +699,7 @@ mod tests {
         .unwrap();
         let cov = handle_request(
             &mut e,
+            &xedge,
             5,
             &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{
                 "name":"knowledge.coverage","arguments":{}}}),
@@ -531,6 +713,7 @@ mod tests {
         // 4) per-class: exactly one doc node (the fixture's single doc).
         let cov_doc = handle_request(
             &mut e,
+            &xedge,
             6,
             &json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{
                 "name":"knowledge.coverage","arguments":{"class":"doc"}}}),
@@ -551,9 +734,10 @@ mod tests {
         // T-B-RELATE (B-2/B6, the same-store half): relate to a node-less target returns isError:true,
         // never a silent Ok that persists a dangling-but-traversable edge.
         let mut e = engine();
+        let xedge = XedgeStore::in_memory().unwrap();
         // write one real node to be the source.
         let w = handle_request(
-            &mut e,
+            &mut e, &xedge,
             1,
             &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
                 "name":"knowledge.write","arguments":{"content":"a real concept","class":"concept"}}}),
@@ -563,6 +747,7 @@ mod tests {
         let src_id = src_line.trim_start_matches("wrote ").to_string();
         let rel = handle_request(
             &mut e,
+            &xedge,
             2,
             &json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
                 "name":"knowledge.relate","arguments":{
@@ -578,8 +763,10 @@ mod tests {
     #[test]
     fn five_skills_bundled_as_resources() {
         let mut e = engine();
+        let xedge = XedgeStore::in_memory().unwrap();
         let list = handle_request(
             &mut e,
+            &xedge,
             1,
             &json!({"jsonrpc":"2.0","id":1,"method":"resources/list"}),
         )
@@ -597,6 +784,7 @@ mod tests {
             assert!(rs.iter().any(|r| r["uri"] == uri), "missing skill {n}");
             let read = handle_request(
                 &mut e,
+                &xedge,
                 1,
                 &json!({"jsonrpc":"2.0","id":2,"method":"resources/read","params":{"uri":uri}}),
             )
@@ -613,20 +801,27 @@ mod tests {
     #[test]
     fn notifications_have_no_response_and_unknowns_error() {
         let mut e = engine();
+        let xedge = XedgeStore::in_memory().unwrap();
         assert!(
             handle_request(
                 &mut e,
+                &xedge,
                 1,
                 &json!({"jsonrpc":"2.0","method":"notifications/initialized"})
             )
             .is_none()
         );
-        let m =
-            handle_request(&mut e, 1, &json!({"jsonrpc":"2.0","id":9,"method":"bogus"})).unwrap();
+        let m = handle_request(
+            &mut e,
+            &xedge,
+            1,
+            &json!({"jsonrpc":"2.0","id":9,"method":"bogus"}),
+        )
+        .unwrap();
         assert_eq!(m["error"]["code"], -32601);
-        let t = handle_request(&mut e, 1, &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"knowledge.nope","arguments":{}}})).unwrap();
+        let t = handle_request(&mut e, &xedge, 1, &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"knowledge.nope","arguments":{}}})).unwrap();
         assert_eq!(t["error"]["code"], -32601);
-        let r = handle_request(&mut e, 1, &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"knowledge.recall","arguments":{}}})).unwrap();
+        let r = handle_request(&mut e, &xedge, 1, &json!({"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"knowledge.recall","arguments":{}}})).unwrap();
         assert_eq!(r["error"]["code"], -32602);
     }
 }

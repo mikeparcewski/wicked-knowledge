@@ -1,6 +1,6 @@
 [package]
 name = "wicked-knowledge-mcp"
-version = "0.12.0"
+version = "0.12.1"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
@@ -28,6 +28,9 @@ wicked-estate-retrieve = "0.12.0"
 # Recall REUSES the -core pipeline (rrf_fuse / budget_pack / Candidate) — no second recall_impl (R3).
 # wicked-memory-core from crates.io at 0.12.0.
 wicked-memory-core = "0.12.0"
+# The cross-store `about` edges (the differentiator's agent surface): relate knowledge → code symbols,
+# and recall knowledge FROM a code seed. `XedgeStore` is the single-writer xedge.db.
+wicked-overlay = "0.12.0"
 
 [features]
 default = []
