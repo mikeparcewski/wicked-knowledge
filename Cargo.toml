@@ -1,0 +1,34 @@
+[package]
+name = "wicked-knowledge-mcp"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+repository.workspace = true
+description = "The 3rd engine: a knowledge MCP stdio server over JSON-RPC 2.0 (mirrors wicked-memory-mcp). Owns its OWN store + FTS + single writer (DEC-1) so it can never co-mingle with code/memory. Knowledge nodes ride estate Other(\"k*\") kinds; recall REUSES the wicked-memory-core pipeline (no second recall_impl)."
+keywords.workspace = true
+categories.workspace = true
+
+[lib]
+name = "wicked_knowledge_mcp"
+path = "src/lib.rs"
+
+[[bin]]
+name = "wicked-knowledge-mcp"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+wicked-estate-core.workspace = true
+wicked-estate-store.workspace = true
+wicked-estate-retrieve.workspace = true
+# Recall REUSES the -core pipeline (rrf_fuse / budget_pack / Candidate) — no second recall_impl (R3).
+wicked-memory-core.workspace = true
+
+[features]
+default = []
+# Real semantic recall (forwards to estate's embedder selection), mirroring wicked-memory-mcp.
+semantic = ["wicked-estate-retrieve/model2vec"]
+semantic-bge = ["wicked-estate-retrieve/fastembed"]
