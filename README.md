@@ -1,4 +1,11 @@
-# wicked-knowledge
+```
+          _      _            _       _                        _          _            
+__      _(_) ___| | _____  __| |     | | ___ __   _____      _| | ___  __| | __ _  ___ 
+\ \ /\ / / |/ __| |/ / _ \/ _` |_____| |/ / '_ \ / _ \ \ /\ / / |/ _ \/ _` |/ _` |/ _ \
+ \ V  V /| | (__|   <  __/ (_| |_____|   <| | | | (_) \ V  V /| |  __/ (_| | (_| |  __/
+  \_/\_/ |_|\___|_|\_\___|\__,_|     |_|\_\_| |_|\___/ \_/\_/ |_|\___|\__,_|\__, |\___|
+                                                                            |___/ 
+```
 
 The **3rd engine** of the wicked stack: a knowledge MCP stdio server (`wicked-knowledge-mcp`) over
 JSON-RPC 2.0. It owns its **own** SQLite store + FTS + single writer (DEC-1), so curated knowledge
@@ -6,10 +13,16 @@ can never co-mingle with code (estate) or experiential memory (memory). Knowledg
 `Other("k*")` kinds; recall **reuses** the `wicked-memory-core` pipeline (`rrf_fuse` / `budget_pack`)
 rather than reimplementing it — no second recall path.
 
-Peer engines:
-- [`wicked-estate`](https://github.com/mikeparcewski/wicked-estate) — the code graph
-- [`wicked-memory`](https://github.com/mikeparcewski/wicked-memory) — experiential memory
-- [`wicked-overlay`](https://github.com/mikeparcewski/wicked-overlay) — the cross-store overlay
+## The wicked stack
+
+Four local-first engines for AI agents, composed into one graph — each owns its store (they never co-mingle):
+
+| Engine | Role |
+|---|---|
+| [`wicked-estate`](https://github.com/mikeparcewski/wicked-estate) | the code graph — symbols, calls, blast-radius, scoped context |
+| [`wicked-memory`](https://github.com/mikeparcewski/wicked-memory) | 5-tier experiential memory — capture / recall / reflect |
+| **`wicked-knowledge`** (this repo) | curated, citable knowledge with typed relations |
+| [`wicked-overlay`](https://github.com/mikeparcewski/wicked-overlay) | the cross-store bridge — recall a doc from a code seed (zero lexical overlap) |
 
 ## Build
 
