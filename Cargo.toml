@@ -1,4 +1,5 @@
 [package]
+publish = false
 name = "wicked-knowledge-mcp"
 version = "0.12.2"
 edition = "2024"
