@@ -1,3 +1,11 @@
+> **DEPRECATED — 2026-07-06**
+> This repository has been superseded by [wicked-estate v0.13.0](https://github.com/mikeparcewski/wicked-estate).
+> The `wicked-estate-mcp` binary now includes all knowledge tools (`knowledge.ingest`, `knowledge.write`,
+> `knowledge.relate`, `knowledge.recall`, `knowledge.coverage`, `knowledge.relate_code`,
+> `knowledge.recall_about_code`) in the unified server.
+> **Migration:** replace `"command": "wicked-knowledge-mcp"` with `"command": "wicked-estate-mcp"` in your MCP config.
+> This repository is archived and will not receive further updates.
+
 ```
           _      _            _       _                        _          _            
 __      _(_) ___| | _____  __| |     | | ___ __   _____      _| | ___  __| | __ _  ___ 
