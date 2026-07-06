@@ -1,11 +1,11 @@
 [package]
 name = "wicked-knowledge-mcp"
-version = "0.12.1"
+version = "0.12.2"
 edition = "2024"
 license = "MIT"
 rust-version = "1.85"
 repository = "https://github.com/mikeparcewski/wicked-knowledge"
-description = "The 3rd engine: a knowledge MCP stdio server over JSON-RPC 2.0 (mirrors wicked-memory-mcp). Owns its OWN store + FTS + single writer (DEC-1) so it can never co-mingle with code/memory. Knowledge nodes ride estate Other(\"k*\") kinds; recall REUSES the wicked-memory-core pipeline (no second recall_impl)."
+description = "DEPRECATED: absorbed into wicked-estate v0.13+. Migrate to wicked-estate-mcp for unified memory/knowledge/estate tools."
 keywords = ["agent", "knowledge", "rag", "llm", "mcp"]
 categories = ["data-structures", "database"]
 

@@ -10,6 +10,11 @@
 //! `$WICKED_KNOWLEDGE_DB` — knowledge keeps its **OWN file + OWN FTS + single writer** (DEC-1), so
 //! FTS dilution / multi-writer contention are structurally impossible.
 
+#![deprecated(
+    since = "0.12.2",
+    note = "Absorbed into wicked-estate v0.13+. See https://github.com/mikeparcewski/wicked-estate"
+)]
+
 use serde_json::{Value, json};
 
 pub mod engine;
